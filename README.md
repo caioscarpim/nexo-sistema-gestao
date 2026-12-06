@@ -29,13 +29,26 @@ A partir disso, decidi colocar meus conhecimentos em prática, pesquisar e apren
 - **Gastos**, organizados por categoria
 - **Painel de indicadores**, com receita, gastos, lucro, margem, ticket médio, produção, perdas, pedidos em andamento e produtos com estoque baixo, comparados com o período anterior
 
-<!--
 ## Telas do sistema
 
-![Painel de indicadores](imagens/painel.png)
-![Lista de pedidos](imagens/pedidos.png)
-![Controle de estoque](imagens/estoque.png)
--->
+[Tela inicial com dashboard](imagens-nexo/tela-dashboard-nexo.png)
+
+[Lista de Clientes Cadastrados](imagens-nexo/tela-clientes-nexo.png)
+
+[Lista de Produtos](imagens-nexo/tela-produtos-nexo.png)
+
+[Funcionários, ativos e inativos](imagens-nexo/tela-funcionarios-nexo.png)
+
+[Pedidos (Em produção, Pendentes, Cancelados e Concluídos)](imagens-nexo/tela-pedidos-nexo.png)
+
+[Histórico de Produção por funcionários](imagens-nexo/tela-producao-nexo.png)
+
+[Estoque Atual por Produto, logo abaixo o Histórico de Movimentações](imagens-nexo/tela-estoque-nexo.png)
+
+[Indicadores de gastos por categoria, logo abaixo Histórico de Gastos](imagens-nexo/tela-gastos-nexo.png)
+
+[Relatórios, com indicadores e gráficos divididos por seções (Vendas, Produção, Estoque e Gastos](imagens-nexo/tela-relatorios-nexo.png)
+
 
 ## Destaques técnicos
 
