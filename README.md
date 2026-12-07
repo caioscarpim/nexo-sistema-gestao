@@ -14,7 +14,7 @@ Pequenas produções costumam controlar pedidos, estoque e gastos em planilhas, 
 
 O NEXO reúne esses controles em um só sistema. O nome vem da ideia de **conexão**: cada área (pedidos, produção, estoque e gastos) está ligada às outras por meio de um banco de dados bem modelado.
 
-A motivação para criar esse sistema veio de uma observação que fiz no meu trabalho, onde muitas informações são anotadas manualmente, não tendo praticidade e a visualização do negócio como um todo.
+A motivação para criar esse sistema veio de uma observação que fiz no meu trabalho, onde muitas informações são anotadas manualmente, o que dá pouca praticidade e dificulta ter uma visão do negócio como um todo.
 
 A partir disso, decidi colocar meus conhecimentos em prática, pesquisar e aprender o que precisasse para criar uma solução para um problema que enxerguei.
 
@@ -30,6 +30,7 @@ A partir disso, decidi colocar meus conhecimentos em prática, pesquisar e apren
 - **Painel de indicadores**, com receita, gastos, lucro, margem, ticket médio, produção, perdas, pedidos em andamento e produtos com estoque baixo, comparados com o período anterior
 
 ## Telas do sistema
+Clique para ver cada tela:
 
 [Tela inicial com dashboard](imagens-nexo/tela-dashboard-nexo.png)
 
@@ -47,7 +48,7 @@ A partir disso, decidi colocar meus conhecimentos em prática, pesquisar e apren
 
 [Indicadores de gastos por categoria, logo abaixo Histórico de Gastos](imagens-nexo/tela-gastos-nexo.png)
 
-[Relatórios, com indicadores e gráficos divididos por seções (Vendas, Produção, Estoque e Gastos](imagens-nexo/tela-relatorios-nexo.png)
+[Relatórios, com indicadores e gráficos divididos por seções (Vendas, Produção, Estoque e Gastos)](imagens-nexo/tela-relatorios-nexo.png)
 
 
 ## Destaques técnicos
