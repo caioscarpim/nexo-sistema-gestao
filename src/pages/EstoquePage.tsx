@@ -71,7 +71,16 @@ export function EstoquePage() {
   const [filterDataIni, setFilterDataIni] = useState('');
   const [filterDataFim, setFilterDataFim] = useState('');
 
-    async function fetchData() {
+  async function fetchData() {
+    if (demo) {
+      setProdutos(demoStore.produtos);
+      const nomeMap = new Map(demoStore.produtos.map((p) => [p.id, p.nome]));
+      setMovimentacoes(
+        demoStore.movimentacoes.map((m) => ({ ...m, produto_nome: nomeMap.get(m.produto_id) ?? 'Produto removido' })),
+      );
+      setLoading(false);
+      return;
+    }
     try {
       const [{ data: prodData, error: prodError }, movData] = await Promise.all([
         supabase.from('produtos').select('*').order('nome'),
@@ -100,7 +109,7 @@ export function EstoquePage() {
 
   useEffect(() => {
     fetchData();
-  }, []);
+  }, [demo, demoStore.produtos, demoStore.movimentacoes]);
 
   const estoquePorProduto = produtos.map((p) => {
     const movs = movimentacoes.filter((m) => m.produto_id === p.id);

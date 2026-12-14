@@ -8,6 +8,7 @@ import { Modal } from '@/components/ui/Modal';
 import { Table, SearchInput, FormField, inputClass } from '@/components/ui/Table';
 import { ActionButtons } from '@/components/ui/Misc';
 import { supabase } from '@/lib/supabase';
+import { useDemoData } from '@/lib/demoContext';
 import { isFutureDate } from '@/lib/validators';
 import type { Pedido, ItemPedido, Cliente, Produto } from '@/types';
 
@@ -38,6 +39,8 @@ interface FormItem {
 }
 
 export function PedidosPage() {
+  const demoStore = useDemoData();
+  const demo = demoStore.demo;
   const [pedidos, setPedidos] = useState<PedidoResumoRow[]>([]);
   const [listError, setListError] = useState<string | null>(null);
   const [clientes, setClientes] = useState<Cliente[]>([]);
@@ -61,6 +64,30 @@ export function PedidosPage() {
   const [novoItem, setNovoItem] = useState({ produto_id: 0, quantidade: 1 });
 
   const fetchPedidos = useCallback(async () => {
+    if (demo) {
+      const cliMap = new Map(demoStore.clientes.map((c) => [c.id, c.nome]));
+      const rows: PedidoResumoRow[] = demoStore.pedidos.map((p) => {
+        const itens = demoStore.itensPedido.filter((i) => i.pedido_id === p.id);
+        const valorTotal = itens.reduce((acc, i) => acc + Number(i.quantidade) * Number(i.valor_unitario), 0);
+        const qtdTotal = itens.reduce((acc, i) => acc + Number(i.quantidade), 0);
+        const nomes = [...new Set(itens.map((i) => demoStore.produtos.find((pr) => pr.id === i.produto_id)?.nome ?? `Produto #${i.produto_id}`))];
+        return {
+          id: p.id,
+          cliente_id: p.cliente_id,
+          cliente: cliMap.get(p.cliente_id) ?? 'Cliente não encontrado',
+          data_pedido: p.data_pedido,
+          status: p.status,
+          observacao: p.observacao,
+          qtd_itens: itens.length,
+          qtd_total: qtdTotal,
+          valor_total: valorTotal,
+          produtos: nomes.join(', '),
+        };
+      });
+      setPedidos(rows.sort((a, b) => b.id - a.id));
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setListError(null);
     const { data, error } = await supabase
@@ -77,14 +104,19 @@ export function PedidosPage() {
 
     setPedidos((data ?? []) as PedidoResumoRow[]);
     setLoading(false);
-  }, []);
+  }, [demo, demoStore.clientes, demoStore.pedidos, demoStore.itensPedido, demoStore.produtos]);
 
   const fetchAux = useCallback(async () => {
+    if (demo) {
+      setClientes(demoStore.clientes);
+      setProdutos(demoStore.produtos.filter((p) => p.ativo));
+      return;
+    }
     const { data: cliData } = await supabase.from('clientes').select('*').order('nome');
     const { data: prodData } = await supabase.from('produtos').select('*').eq('ativo', true).order('nome');
     setClientes(cliData ?? []);
     setProdutos(prodData ?? []);
-  }, []);
+  }, [demo, demoStore.clientes, demoStore.produtos]);
 
   useEffect(() => {
     fetchPedidos();
@@ -104,6 +136,21 @@ export function PedidosPage() {
   };
 
   const openEdit = async (p: PedidoResumoRow) => {
+    if (demo) {
+      const itens = demoStore.itensPedido.filter((i) => i.pedido_id === p.id);
+      setEditing(p);
+      setStockError(null);
+      setForm({
+        cliente_id: p.cliente_id,
+        data_pedido: p.data_pedido,
+        status: p.status,
+        observacao: p.observacao ?? '',
+        itens: itens.map((i) => ({ produto_id: i.produto_id, quantidade: Number(i.quantidade), valor_unitario: Number(i.valor_unitario) })),
+      });
+      setNovoItem({ produto_id: produtos[0]?.id ?? 0, quantidade: 1 });
+      setModalOpen(true);
+      return;
+    }
     const { data: itens } = await supabase.from('itens_pedido').select('*').eq('pedido_id', p.id);
     setEditing(p);
     setStockError(null);
@@ -156,6 +203,30 @@ export function PedidosPage() {
     setDateError(null);
     setSaving(true);
     setStockError(null);
+
+    if (demo) {
+      if (editing) {
+        demoStore.updatePedido(editing.id, {
+          cliente_id: form.cliente_id,
+          data_pedido: form.data_pedido,
+          status: form.status,
+          observacao: form.observacao,
+        });
+        demoStore.removeItensPedido(editing.id);
+        demoStore.addItensPedido(editing.id, form.itens);
+      } else {
+        const newId = demoStore.addPedido({
+          cliente_id: form.cliente_id,
+          data_pedido: form.data_pedido,
+          status: form.status,
+          observacao: form.observacao,
+        });
+        demoStore.addItensPedido(newId, form.itens);
+      }
+      setSaving(false);
+      setModalOpen(false);
+      return;
+    }
 
     if (editing) {
       const { error } = await supabase
@@ -214,6 +285,12 @@ export function PedidosPage() {
   const handleDelete = async () => {
     if (!deleting) return;
     setDeleteLoading(true);
+    if (demo) {
+      demoStore.removePedido(deleting.id);
+      setDeleteLoading(false);
+      setDeleting(null);
+      return;
+    }
     await supabase.from('itens_pedido').delete().eq('pedido_id', deleting.id);
     await supabase.from('pedidos').delete().eq('id', deleting.id);
     setDeleteLoading(false);

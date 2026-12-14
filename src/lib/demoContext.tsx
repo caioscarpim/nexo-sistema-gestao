@@ -44,9 +44,15 @@ interface DemoContextValue extends DemoData {
 
 const DemoDataContext = createContext<DemoContextValue | null>(null);
 
+export function useDemoData(): DemoContextValue {
+  const ctx = useContext(DemoDataContext);
+  if (!ctx) throw new Error('useDemoData deve ser usado dentro de DemoDataProvider');
+  return ctx;
+}
+
 function newId(): number {
-  // ID temporário negativo e único para a sessão
-  return -Math.floor(Math.random() * 1_000_000_000) - 1;
+  // ID temporário negativo e único para a sessão (derivado de crypto.randomUUID)
+  return -(parseInt(crypto.randomUUID().slice(0, 8), 16) + 1);
 }
 
 export function DemoDataProvider({ children }: { children: ReactNode }) {
