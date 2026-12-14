@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
 import { FormField, inputClass } from '@/components/ui/Table';
 import { supabase } from '@/lib/supabase';
+import { useDemoData } from '@/lib/demoContext';
 import { isFutureDate } from '@/lib/validators';
 import type { Gasto } from '@/types';
 
@@ -26,6 +27,8 @@ const emptyForm = {
 };
 
 export function GastosPage() {
+  const demoStore = useDemoData();
+  const demo = demoStore.demo;
   const [data, setData] = useState<Gasto[]>([]);
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
@@ -37,6 +40,11 @@ export function GastosPage() {
   const [form, setForm] = useState(emptyForm);
 
   const fetchGastos = useCallback(async () => {
+    if (demo) {
+      setData(demoStore.gastos);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     const { data: result, error } = await supabase
       .from('gastos')
@@ -48,7 +56,7 @@ export function GastosPage() {
       setData(result ?? []);
     }
     setLoading(false);
-  }, []);
+  }, [demo, demoStore.gastos]);
 
   useEffect(() => {
     fetchGastos();
@@ -86,7 +94,10 @@ export function GastosPage() {
     }
     setFormError(null);
     setSaving(true);
-    if (editing) {
+    if (demo) {
+      if (editing) demoStore.updateGasto(editing.id, form);
+      else demoStore.addGasto(form);
+    } else if (editing) {
       const { error } = await supabase
         .from('gastos')
         .update({
@@ -109,7 +120,7 @@ export function GastosPage() {
     setSaving(false);
     setModalOpen(false);
     setEditing(null);
-    fetchGastos();
+    if (!demo) fetchGastos();
   };
 
   const handleDelete = async () => {
@@ -119,7 +130,7 @@ export function GastosPage() {
     if (error) console.error('Erro ao excluir gasto:', error.message);
     setDeleteLoading(false);
     setDeleting(null);
-    fetchGastos();
+    if (!demo) fetchGastos();
   };
 
   return (

@@ -12,6 +12,7 @@ import { EstoquePage } from '@/pages/EstoquePage';
 import { GastosPage } from '@/pages/GastosPage';
 import { RelatoriosPage } from '@/pages/RelatoriosPage';
 import { ConfiguracoesPage } from '@/pages/ConfiguracoesPage';
+import { DemoDataProvider } from '@/lib/demoContext';
 import { supabase, isDemoMode, exitDemoMode } from '@/lib/supabase';
 import type { PageKey } from '@/types';
 
@@ -104,7 +105,7 @@ function App() {
     </Layout>
   );
 
-  return demo ? <div>{demoBanner}{content}</div> : content;
+  return demo ? <div>{demoBanner}<DemoDataProvider>{content}</DemoDataProvider></div> : content;
 }
 
 export default App;

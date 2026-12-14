@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
 import { FormField, inputClass } from '@/components/ui/Table';
 import { supabase } from '@/lib/supabase';
+import { useDemoData } from '@/lib/demoContext';
 import { isFutureDate } from '@/lib/validators';
 import type { Produto, EstoqueMovimentacao } from '@/types';
 
@@ -46,6 +47,8 @@ async function fetchAllMovimentacoes(): Promise<EstoqueMovimentacao[]> {
 }
 
 export function EstoquePage() {
+  const demoStore = useDemoData();
+  const demo = demoStore.demo;
   const [produtos, setProdutos] = useState<Produto[]>([]);
   const [movimentacoes, setMovimentacoes] = useState<MovimentoComProduto[]>([]);
   const [loading, setLoading] = useState(true);
@@ -198,6 +201,20 @@ export function EstoquePage() {
         return;
       }
 
+      if (demo) {
+        demoStore.updateMovimentacao(editingPerdaId, {
+          produto_id: perdaForm.produto_id,
+          quantidade: perdaForm.quantidade,
+          motivo: `Perda: ${perdaForm.motivo}`,
+          data_movimentacao: perdaForm.data,
+          observacao: perdaForm.observacao || null,
+        });
+        setSaving(false);
+        setPerdaOpen(false);
+        setEditingPerdaId(null);
+        return;
+      }
+
       const { error } = await supabase
         .from('estoque_movimentacoes')
         .update({
@@ -223,6 +240,21 @@ export function EstoquePage() {
       if (perdaForm.quantidade > produto.atual) {
         setPerdaError(`Quantidade maior que o estoque disponível (${produto.atual} unidades).`);
         setSaving(false);
+        return;
+      }
+
+      if (demo) {
+        demoStore.addMovimentacao({
+          produto_id: perdaForm.produto_id,
+          tipo: 'saida',
+          quantidade: perdaForm.quantidade,
+          motivo: `Perda: ${perdaForm.motivo}`,
+          data_movimentacao: perdaForm.data,
+          observacao: perdaForm.observacao || null,
+        });
+        setSaving(false);
+        setPerdaOpen(false);
+        setEditingPerdaId(null);
         return;
       }
 

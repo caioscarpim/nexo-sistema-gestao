@@ -8,12 +8,15 @@ import { Modal } from '@/components/ui/Modal';
 import { Table, SearchInput, FormField, inputClass } from '@/components/ui/Table';
 import { ActionButtons } from '@/components/ui/Misc';
 import { supabase } from '@/lib/supabase';
+import { useDemoData } from '@/lib/demoContext';
 import { sanitizePhone, isValidPhone } from '@/lib/validators';
 import type { Funcionario } from '@/types';
 
 const emptyForm = { nome: '', telefone: '', ativo: true };
 
 export function FuncionariosPage() {
+  const demoStore = useDemoData();
+  const demo = demoStore.demo;
   const [data, setData] = useState<Funcionario[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -28,6 +31,11 @@ export function FuncionariosPage() {
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const fetchFuncionarios = useCallback(async () => {
+    if (demo) {
+      setData(demoStore.funcionarios);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     const { data: result, error } = await supabase
       .from('funcionarios')
@@ -39,7 +47,7 @@ export function FuncionariosPage() {
       setData(result ?? []);
     }
     setLoading(false);
-  }, []);
+  }, [demo, demoStore.funcionarios]);
 
   useEffect(() => {
     fetchFuncionarios();
@@ -75,7 +83,10 @@ export function FuncionariosPage() {
     }
     setFormError(null);
     setSaving(true);
-    if (editing) {
+    if (demo) {
+      if (editing) demoStore.updateFuncionario(editing.id, form);
+      else demoStore.addFuncionario(form);
+    } else if (editing) {
       const { error } = await supabase.from('funcionarios').update(form).eq('id', editing.id);
       if (error) console.error('Erro ao atualizar:', error.message);
     } else {
@@ -84,11 +95,16 @@ export function FuncionariosPage() {
     }
     setSaving(false);
     setModalOpen(false);
-    fetchFuncionarios();
+    if (!demo) fetchFuncionarios();
   };
 
   const handleToggleAtivo = async (f: Funcionario) => {
     setTogglingId(f.id);
+    if (demo) {
+      demoStore.updateFuncionario(f.id, { ativo: !f.ativo });
+      setTogglingId(null);
+      return;
+    }
     const { error } = await supabase
       .from('funcionarios')
       .update({ ativo: !f.ativo })
@@ -118,7 +134,7 @@ export function FuncionariosPage() {
     if (error) console.error('Erro ao excluir:', error.message);
     setDeleteLoading(false);
     setDeleting(null);
-    fetchFuncionarios();
+    if (!demo) fetchFuncionarios();
   };
 
   return (

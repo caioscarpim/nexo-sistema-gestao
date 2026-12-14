@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
 import { FormField, inputClass } from '@/components/ui/Table';
 import { supabase } from '@/lib/supabase';
+import { useDemoData } from '@/lib/demoContext';
 import { isFutureDate } from '@/lib/validators';
 import type { Producao, Funcionario, Produto } from '@/types';
 
@@ -16,6 +17,8 @@ interface ProducaoRow extends Producao {
 }
 
 export function ProducaoPage() {
+  const demoStore = useDemoData();
+  const demo = demoStore.demo;
   const [registros, setRegistros] = useState<ProducaoRow[]>([]);
   const [funcionarios, setFuncionarios] = useState<Funcionario[]>([]);
   const [produtos, setProdutos] = useState<Produto[]>([]);
@@ -34,6 +37,19 @@ export function ProducaoPage() {
   });
 
   const fetchProducao = useCallback(async () => {
+    if (demo) {
+      const funcMap = new Map(demoStore.funcionarios.map((f) => [f.id, f.nome]));
+      const prodMap = new Map(demoStore.produtos.map((p) => [p.id, p.nome]));
+      setRegistros(
+        demoStore.producao.map((r) => ({
+          ...r,
+          funcionario_nome: funcMap.get(r.funcionario_id) ?? 'N/A',
+          produto_nome: prodMap.get(r.produto_id) ?? 'N/A',
+        })),
+      );
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     const { data: prodData, error } = await supabase
       .from('producao')
@@ -62,14 +78,19 @@ export function ProducaoPage() {
 
     setRegistros(rows);
     setLoading(false);
-  }, []);
+  }, [demo, demoStore.funcionarios, demoStore.produtos, demoStore.producao]);
 
   const fetchAux = useCallback(async () => {
+    if (demo) {
+      setFuncionarios(demoStore.funcionarios);
+      setProdutos(demoStore.produtos.filter((p) => p.ativo));
+      return;
+    }
     const { data: funcData } = await supabase.from('funcionarios').select('*').order('nome');
     const { data: prodData } = await supabase.from('produtos').select('*').eq('ativo', true).order('nome');
     setFuncionarios(funcData ?? []);
     setProdutos(prodData ?? []);
-  }, []);
+  }, [demo, demoStore.funcionarios, demoStore.produtos]);
 
   useEffect(() => {
     fetchProducao();
@@ -110,7 +131,10 @@ export function ProducaoPage() {
     }
     setFormError(null);
     setSaving(true);
-    if (editingId !== null) {
+    if (demo) {
+      if (editingId !== null) demoStore.updateProducao(editingId, form);
+      else demoStore.addProducao(form);
+    } else if (editingId !== null) {
       const { error } = await supabase
         .from('producao')
         .update({
@@ -133,17 +157,23 @@ export function ProducaoPage() {
     setSaving(false);
     setModalOpen(false);
     setEditingId(null);
-    fetchProducao();
+    if (!demo) fetchProducao();
   };
 
   const handleDelete = async () => {
     if (deletingId === null) return;
     setDeleting(true);
+    if (demo) {
+      demoStore.removeProducao(deletingId);
+      setDeleting(false);
+      setDeletingId(null);
+      return;
+    }
     const { error } = await supabase.from('producao').delete().eq('id', deletingId);
     if (error) console.error('Erro ao excluir produção:', error.message);
     setDeleting(false);
     setDeletingId(null);
-    fetchProducao();
+    if (!demo) fetchProducao();
   };
 
   return (

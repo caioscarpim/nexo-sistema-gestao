@@ -8,12 +8,15 @@ import { Modal } from '@/components/ui/Modal';
 import { Table, SearchInput, FormField, inputClass } from '@/components/ui/Table';
 import { ActionButtons } from '@/components/ui/Misc';
 import { supabase } from '@/lib/supabase';
+import { useDemoData } from '@/lib/demoContext';
 import { sanitizePhone, isValidPhone } from '@/lib/validators';
 import type { Cliente } from '@/types';
 
 const emptyForm = { nome: '', cidade: '', telefone: '', responsavel: '' };
 
 export function ClientesPage() {
+  const demoStore = useDemoData();
+  const demo = demoStore.demo;
   const [data, setData] = useState<Cliente[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -26,6 +29,11 @@ export function ClientesPage() {
   const [deleteLoading, setDeleteLoading] = useState(false);
 
   const fetchClientes = useCallback(async () => {
+    if (demo) {
+      setData(demoStore.clientes);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     const { data: result, error } = await supabase
       .from('clientes')
@@ -37,7 +45,7 @@ export function ClientesPage() {
       setData(result ?? []);
     }
     setLoading(false);
-  }, []);
+  }, [demo, demoStore.clientes]);
 
   useEffect(() => {
     fetchClientes();
@@ -80,7 +88,10 @@ export function ClientesPage() {
     }
     setFormError(null);
     setSaving(true);
-    if (editing) {
+    if (demo) {
+      if (editing) demoStore.updateCliente(editing.id, form);
+      else demoStore.addCliente(form);
+    } else if (editing) {
       const { error } = await supabase
         .from('clientes')
         .update(form)
@@ -92,17 +103,21 @@ export function ClientesPage() {
     }
     setSaving(false);
     setModalOpen(false);
-    fetchClientes();
+    if (!demo) fetchClientes();
   };
 
   const handleDelete = async () => {
     if (!deleting) return;
     setDeleteLoading(true);
-    const { error } = await supabase.from('clientes').delete().eq('id', deleting.id);
-    if (error) console.error('Erro ao excluir:', error.message);
+    if (demo) {
+      demoStore.removeCliente(deleting.id);
+    } else {
+      const { error } = await supabase.from('clientes').delete().eq('id', deleting.id);
+      if (error) console.error('Erro ao excluir:', error.message);
+    }
     setDeleteLoading(false);
     setDeleting(null);
-    fetchClientes();
+    if (!demo) fetchClientes();
   };
 
   return (

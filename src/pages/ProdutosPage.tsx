@@ -8,12 +8,15 @@ import { Modal } from '@/components/ui/Modal';
 import { Table, SearchInput, FormField, inputClass } from '@/components/ui/Table';
 import { ActionButtons } from '@/components/ui/Misc';
 import { supabase } from '@/lib/supabase';
+import { useDemoData } from '@/lib/demoContext';
 import { sanitizePeso, isValidPeso } from '@/lib/validators';
 import type { Produto } from '@/types';
 
 const emptyForm = { nome: '', categoria: '', peso: '', unidade_de_medida: 'g', valor_preco: 0 };
 
 export function ProdutosPage() {
+  const demoStore = useDemoData();
+  const demo = demoStore.demo;
   const [data, setData] = useState<Produto[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -28,6 +31,11 @@ export function ProdutosPage() {
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const fetchProdutos = useCallback(async () => {
+    if (demo) {
+      setData(demoStore.produtos);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     const { data: result, error } = await supabase
       .from('produtos')
@@ -39,7 +47,7 @@ export function ProdutosPage() {
       setData(result ?? []);
     }
     setLoading(false);
-  }, []);
+  }, [demo, demoStore.produtos]);
 
   useEffect(() => {
     fetchProdutos();
@@ -68,7 +76,10 @@ export function ProdutosPage() {
     }
     setFormError(null);
     setSaving(true);
-    if (editing) {
+    if (demo) {
+      if (editing) demoStore.updateProduto(editing.id, form);
+      else demoStore.addProduto({ ...form, ativo: true });
+    } else if (editing) {
       const { error } = await supabase.from('produtos').update(form).eq('id', editing.id);
       if (error) console.error('Erro ao atualizar:', error.message);
     } else {
@@ -77,11 +88,16 @@ export function ProdutosPage() {
     }
     setSaving(false);
     setModalOpen(false);
-    fetchProdutos();
+    if (!demo) fetchProdutos();
   };
 
   const handleToggleAtivo = async (p: Produto) => {
     setTogglingId(p.id);
+    if (demo) {
+      demoStore.updateProduto(p.id, { ativo: !p.ativo });
+      setTogglingId(null);
+      return;
+    }
     const { error } = await supabase
       .from('produtos')
       .update({ ativo: !p.ativo })
@@ -115,7 +131,7 @@ export function ProdutosPage() {
     if (error) console.error('Erro ao excluir:', error.message);
     setDeleteLoading(false);
     setDeleting(null);
-    fetchProdutos();
+    if (!demo) fetchProdutos();
   };
 
   return (
