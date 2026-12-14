@@ -4,6 +4,7 @@
 
 - Production/business management system (ERP-like) for a Portuguese-language small/medium business.
 - Manages clients, products, employees, orders, production tracking, expenses, and stock movements.
+- Includes a visitor/demo mode for exploring the system without authentication or DB writes.
 
 ## Brand personality & voice
 
@@ -19,6 +20,7 @@
 - Dates displayed as dd/mm/aaaa; currency as R$ (pt-BR format).
 - Long text in tables truncated (~40 chars) with "..." and full content via tooltip.
 - Data-fetch errors surfaced prominently on screen (red alert above table) rather than silently failing.
+- Login page has a secondary demo-entry button below the form; a small amber demo-mode banner sits at the top of the app (demo mode only) with an exit link.
 
 ## Decisions, constraints & rationale
 
@@ -30,6 +32,9 @@
 - Stock movement types: `entrada` | `saida` | `ajuste`.
 - Tables: `clientes`, `produtos`, `funcionarios`, `pedidos`, `itens_pedido`, `producao`, `gastos`, `estoque_movimentacoes`; view: `vw_pedidos_resumo`.
 - Build verification (`npm run build`) expected after changes.
+- **Demo mode (visitante):** flag stored in localStorage (`isDemoMode === 'true'`); bypasses authentication on protected routes. Supabase `.select()` reads remain live, but with no user_id filters/session checks. All writes (INSERT/UPDATE/DELETE) are intercepted centrally in the Supabase client — no DB requests; mutations update local React state only with temporary negative IDs. "Sair do modo demo" clears the flag and returns to login.
+- User explicitly forbids altering existing layout, colors, texts, visual components, or functionality — only targeted logic changes. Demo mode was implemented centrally in the Supabase client precisely to avoid touching individual pages.
+- Fixed a pending compile error in the reference-date hook.
 
 ## Open questions & assumptions
 
@@ -37,3 +42,4 @@
 - Supabase RLS policies and auth flow not yet documented.
 - No indication of deployment target or environment config.
 - Dashboard and reports page data sources may need verification against schema.
+- Demo mode assumes reads are permitted without an active session (no RLS blocking public SELECTs); unverified.

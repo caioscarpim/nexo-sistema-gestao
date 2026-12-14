@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
-import { Factory, Loader2, AlertCircle } from 'lucide-react';
+import { Factory, Loader2, AlertCircle, User } from 'lucide-react';
+import { enterDemoMode } from '@/lib/supabase';
 import { supabase } from '@/lib/supabase';
 
 interface LoginPageProps {
@@ -91,6 +92,20 @@ export function LoginPage({ onLogin }: LoginPageProps) {
               {loading ? 'Entrando...' : 'Entrar'}
             </button>
           </form>
+
+          <div className="mt-4 pt-4 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => {
+                enterDemoMode();
+                onLogin();
+              }}
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg bg-white text-slate-600 border border-slate-200 hover:bg-slate-50 active:bg-slate-100 transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
+            >
+              <User size={16} />
+              Entrar como Visitante (Modo Demo)
+            </button>
+          </div>
         </div>
       </div>
     </div>

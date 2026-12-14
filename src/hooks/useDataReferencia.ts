@@ -13,22 +13,21 @@ let inflight: Promise<string | null> | null = null;
 async function fetchReferencia(): Promise<string | null> {
   if (cached) return cached;
   if (!inflight) {
-    inflight = supabase
-      .from('vw_data_referencia')
-      .select('hoje')
-      .limit(1)
-      .then(({ data, error }) => {
-        if (error || !data || data.length === 0) {
-          console.error('Erro ao buscar data de referência:', error?.message ?? 'view vazia');
-          return null;
-        }
-        const v = data[0]?.hoje;
-        cached = typeof v === 'string' ? v.slice(0, 10) : null;
-        return cached;
-      })
-      .catch(() => {
-        return null as string | null;
-      });
+    inflight = Promise.resolve(
+      supabase
+        .from('vw_data_referencia')
+        .select('hoje')
+        .limit(1)
+        .then(({ data, error }) => {
+          if (error || !data || data.length === 0) {
+            console.error('Erro ao buscar data de referência:', error?.message ?? 'view vazia');
+            return null;
+          }
+          const v = data[0]?.hoje;
+          cached = typeof v === 'string' ? v.slice(0, 10) : null;
+          return cached;
+        }),
+    );
   }
   return inflight;
 }
