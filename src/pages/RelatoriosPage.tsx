@@ -19,18 +19,15 @@ import { Card, CardHeader } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { ProgressBar } from '@/components/ui/Misc';
+import { PeriodFilter, periodPresetLabels, type PeriodPreset as SharedPeriodPreset } from '@/components/ui/PeriodFilter';
+import { useDataReferencia, resolveDataReferencia } from '@/hooks/useDataReferencia';
+import { useDemoData } from '@/lib/demoContext';
 import { supabase } from '@/lib/supabase';
 import type { Pedido, ItemPedido, Cliente, Produto, Producao, Funcionario, Gasto, EstoqueMovimentacao } from '@/types';
 
-type PeriodPreset = '7d' | '30d' | '90d' | '365d' | 'all';
+type PeriodPreset = SharedPeriodPreset;
 
-const presetLabels: Record<PeriodPreset, string> = {
-  '7d': 'Últimos 7 dias',
-  '30d': 'Últimos 30 dias',
-  '90d': 'Últimos 90 dias',
-  '365d': 'Últimos 12 meses',
-  all: 'Tudo',
-};
+const reportPresets: Exclude<PeriodPreset, 'custom'>[] = ['7d', '30d', 'mes'];
 
 function toLocalISO(d: Date): string {
   const y = d.getFullYear();
@@ -39,12 +36,18 @@ function toLocalISO(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
-function presetToDate(preset: PeriodPreset): string | null {
-  if (preset === 'all') return null;
-  const days = preset === '7d' ? 7 : preset === '30d' ? 30 : preset === '90d' ? 90 : 365;
-  const d = new Date();
+function computeRange(preset: Exclude<PeriodPreset, 'custom'>, hojeStr: string): { ini: string; fim: string } | null {
+  if (preset === 'mes') {
+    const [y, m] = hojeStr.split('-').map(Number);
+    return { ini: `${y}-${String(m).padStart(2, '0')}-01`, fim: hojeStr };
+  }
+  const days = preset === 'hoje' ? 1 : preset === '7d' ? 7 : preset === '30d' ? 30 : 365;
+  const d = new Date(hojeStr + 'T00:00:00');
   d.setDate(d.getDate() - (days - 1));
-  return toLocalISO(d);
+  const y = d.getFullYear();
+  const mo = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return { ini: `${y}-${mo}-${dd}`, fim: hojeStr };
 }
 
 // O Supabase entrega no máximo 1000 linhas por consulta:
@@ -71,8 +74,15 @@ async function fetchAllRows<T>(table: string): Promise<T[]> {
 const barColors = ['bg-brand-500', 'bg-emerald-500', 'bg-amber-500', 'bg-red-500', 'bg-slate-400', 'bg-sky-500'];
 
 export function RelatoriosPage() {
+  const demoStore = useDemoData();
+  const demo = demoStore.demo;
+  const { dataReferencia } = useDataReferencia();
+  const hojeStr = resolveDataReferencia(dataReferencia);
+
   const [loading, setLoading] = useState(true);
-  const [period, setPeriod] = useState<PeriodPreset>('30d');
+  const [period, setPeriod] = useState<PeriodPreset>('mes');
+  const [customIni, setCustomIni] = useState('');
+  const [customFim, setCustomFim] = useState('');
 
   // raw data
   const [pedidos, setPedidos] = useState<Pedido[]>([]);
@@ -113,17 +123,41 @@ export function RelatoriosPage() {
   }, []);
 
   useEffect(() => {
+    if (demo) {
+      setPedidos(demoStore.pedidos);
+      setItens(demoStore.itensPedido);
+      setClientes(demoStore.clientes);
+      setProdutos(demoStore.produtos);
+      setProducao(demoStore.producao);
+      setFuncionarios(demoStore.funcionarios);
+      setGastos(demoStore.gastos);
+      setMovimentacoes(demoStore.movimentacoes);
+      setLoading(false);
+      return;
+    }
     fetchAll();
-  }, [fetchAll]);
+  }, [demo, fetchAll, demoStore.pedidos, demoStore.itensPedido, demoStore.clientes, demoStore.produtos, demoStore.producao, demoStore.funcionarios, demoStore.gastos, demoStore.movimentacoes]);
 
-  const startDate = useMemo(() => presetToDate(period), [period]);
+  const range = useMemo(() => {
+    if (period === 'custom') {
+      if (!customIni || !customFim) return null;
+      return { ini: customIni, fim: customFim };
+    }
+    return computeRange(period, hojeStr);
+  }, [period, customIni, customFim, hojeStr]);
+
+  const periodoInvalido = range !== null && range.ini > range.fim;
+
+  const startDate = range?.ini ?? null;
+  const endDate = range?.fim ?? null;
 
   const inPeriod = useCallback(
     (dateStr: string) => {
-      if (!startDate) return true;
-      return dateStr >= startDate;
+      if (startDate && dateStr < startDate) return false;
+      if (endDate && dateStr > endDate) return false;
+      return true;
     },
-    [startDate],
+    [startDate, endDate],
   );
 
   // ---- Maps ----
@@ -351,20 +385,56 @@ export function RelatoriosPage() {
             <span className="font-medium">Período:</span>
           </div>
           <div className="flex flex-wrap gap-2">
-            {(Object.keys(presetLabels) as PeriodPreset[]).map((key) => (
+            {reportPresets.map((key) => (
               <Button
                 key={key}
                 variant={period === key ? 'primary' : 'secondary'}
                 size="sm"
                 onClick={() => setPeriod(key)}
               >
-                {presetLabels[key]}
+                {periodPresetLabels[key]}
               </Button>
             ))}
+            <Button
+              variant={period === 'custom' ? 'primary' : 'secondary'}
+              size="sm"
+              onClick={() => setPeriod('custom')}
+            >
+              Personalizado
+            </Button>
           </div>
+          {period === 'custom' && (
+            <div className="flex items-center gap-1.5">
+              <input
+                type="date"
+                value={customIni}
+                max={customFim || hojeStr}
+                onChange={(e) => setCustomIni(e.target.value)}
+                className="px-2 py-1.5 text-sm rounded-lg border border-slate-200 bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-400"
+              />
+              <span className="text-slate-400 text-sm">até</span>
+              <input
+                type="date"
+                value={customFim}
+                min={customIni}
+                max={hojeStr}
+                onChange={(e) => setCustomFim(e.target.value)}
+                className="px-2 py-1.5 text-sm rounded-lg border border-slate-200 bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-400"
+              />
+            </div>
+          )}
         </div>
+        {periodoInvalido && (
+          <p className="mt-3 text-sm text-rose-600">A data inicial é posterior à data final. Ajuste o período para ver os dados.</p>
+        )}
       </Card>
 
+      {periodoInvalido ? (
+        <Card className="p-10">
+          <p className="text-sm text-slate-400 text-center">Sem dados no período selecionado.</p>
+        </Card>
+      ) : (
+      <>
       {/* ============ VENDAS ============ */}
       <div className="mb-8">
         <div className="flex items-center gap-2 mb-4">
@@ -818,6 +888,8 @@ export function RelatoriosPage() {
           </Card>
         </div>
       </div>
+    </>
+      )}
     </div>
   );
 }

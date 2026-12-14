@@ -30,6 +30,8 @@ import { Badge } from '@/components/ui/Badge';
 import { PeriodFilter, type PeriodPreset } from '@/components/ui/PeriodFilter';
 import { useDataReferencia, resolveDataReferencia } from '@/hooks/useDataReferencia';
 import { supabase } from '@/lib/supabase';
+import { useDemoData } from '@/lib/demoContext';
+import type { Cliente, Pedido, ItemPedido, Producao, Gasto, EstoqueMovimentacao, Produto } from '@/types';
 
 // -------------------- Types --------------------
 
@@ -275,6 +277,186 @@ function SerieTooltip({ active, payload, label }: any) {
 
 const DONUT_COLORS = ['#2563eb', '#f43f5e', '#f59e0b', '#10b981', '#8b5cf6', '#64748b', '#06b6d4', '#ec4899'];
 
+// -------------------- Demo-mode computations (in-memory) --------------------
+
+interface DemoDatasets {
+  clientes: Cliente[];
+  produtos: Produto[];
+  pedidos: Pedido[];
+  itensPedido: ItemPedido[];
+  producao: Producao[];
+  gastos: Gasto[];
+  movimentacoes: EstoqueMovimentacao[];
+}
+
+function pctVar(atual: number, anterior: number): number | null {
+  if (anterior <= 0) return null;
+  return ((atual - anterior) / anterior) * 100;
+}
+
+function estoqueProduto(movs: EstoqueMovimentacao[], produtoId: number): number {
+  const doProduto = movs.filter((m) => m.produto_id === produtoId);
+  const ent = doProduto.filter((m) => m.tipo === 'entrada').reduce((s, m) => s + m.quantidade, 0);
+  const sai = doProduto.filter((m) => m.tipo === 'saida').reduce((s, m) => s + m.quantidade, 0);
+  const aj = doProduto.filter((m) => m.tipo === 'ajuste').reduce((s, m) => s + m.quantidade, 0);
+  return ent - sai + aj;
+}
+
+function receitaPedidos(pedidos: Pedido[], itens: ItemPedido[], filtro: (p: Pedido) => boolean): number {
+  let sum = 0;
+  for (const p of pedidos) {
+    if (p.status !== 'Concluído' || !filtro(p)) continue;
+    for (const i of itens) if (i.pedido_id === p.id) sum += Number(i.quantidade) * Number(i.valor_unitario);
+  }
+  return sum;
+}
+
+function computeDemoKpis(d: DemoDatasets, ini: string, fim: string): Kpis {
+  const inPeriod = (s: string) => s >= ini && s <= fim;
+  const iniD = parseYmd(ini);
+  const fimD = parseYmd(fim);
+  const lenDays = Math.round((fimD.getTime() - iniD.getTime()) / 86400000) + 1;
+  const fimPrevD = new Date(iniD);
+  fimPrevD.setDate(fimPrevD.getDate() - 1);
+  const iniPrevD = new Date(fimPrevD);
+  iniPrevD.setDate(iniPrevD.getDate() - (lenDays - 1));
+  const iniPrev = ymd(iniPrevD);
+  const fimPrev = ymd(fimPrevD);
+  const inPrev = (s: string) => s >= iniPrev && s <= fimPrev;
+
+  const receita = receitaPedidos(d.pedidos, d.itensPedido, (p) => inPeriod(p.data_pedido));
+  const receitaAnterior = receitaPedidos(d.pedidos, d.itensPedido, (p) => inPrev(p.data_pedido));
+  const gastos = d.gastos.filter((g) => inPeriod(g.data_gasto)).reduce((a, g) => a + Number(g.valor), 0);
+  const gastosAnterior = d.gastos.filter((g) => inPrev(g.data_gasto)).reduce((a, g) => a + Number(g.valor), 0);
+  const producao = d.producao.filter((p) => inPeriod(p.data_producao)).reduce((a, p) => a + Number(p.quantidade), 0);
+  const producaoAnterior = d.producao.filter((p) => inPrev(p.data_producao)).reduce((a, p) => a + Number(p.quantidade), 0);
+  const perdas = d.movimentacoes
+    .filter((m) => m.tipo === 'saida' && (m.motivo ?? '').toLowerCase().startsWith('perda') && inPeriod(m.data_movimentacao))
+    .reduce((a, m) => a + m.quantidade, 0);
+
+  const emAndamento = d.pedidos.filter((p) => p.status === 'Pendente' || p.status === 'Em produção');
+  let receitaEmAndamento = 0;
+  for (const p of emAndamento) {
+    if (!inPeriod(p.data_pedido)) continue;
+    for (const i of d.itensPedido) if (i.pedido_id === p.id) receitaEmAndamento += Number(i.quantidade) * Number(i.valor_unitario);
+  }
+
+  const estoqueTotal = d.produtos.reduce((a, p) => a + estoqueProduto(d.movimentacoes, p.id), 0);
+  const receitaProjetada = receita + receitaEmAndamento;
+
+  return {
+    receita,
+    var_receita_pct: pctVar(receita, receitaAnterior),
+    inicio_anterior: iniPrev,
+    fim_anterior: fimPrev,
+    receita_projetada: receitaProjetada,
+    gastos,
+    var_gastos_pct: pctVar(gastos, gastosAnterior),
+    lucro: receita - gastos,
+    margem_projetada_pct: receitaProjetada > 0 ? ((receitaProjetada - gastos) / receitaProjetada) * 100 : null,
+    producao,
+    var_producao_pct: pctVar(producao, producaoAnterior),
+    perda_pct: producao > 0 ? (perdas / producao) * 100 : null,
+    estoque_total_unidades: estoqueTotal,
+    pedidos_em_andamento: emAndamento.length,
+  };
+}
+
+function computeDemoSerie(d: DemoDatasets, ini: string, fim: string): SeriePoint[] {
+  const inPeriod = (s: string) => s >= ini && s <= fim;
+  const dias = Math.round((parseYmd(fim).getTime() - parseYmd(ini).getTime()) / 86400000) + 1;
+  const porMes = dias > 62;
+  const keyOf = (s: string) => (porMes ? `${s.slice(0, 7)}-01` : s);
+  const map = new Map<string, { receita: number; gastos: number }>();
+  for (const p of d.pedidos) {
+    if (p.status !== 'Concluído' || !inPeriod(p.data_pedido)) continue;
+    const k = keyOf(p.data_pedido);
+    const cur = map.get(k) ?? { receita: 0, gastos: 0 };
+    for (const i of d.itensPedido) if (i.pedido_id === p.id) cur.receita += Number(i.quantidade) * Number(i.valor_unitario);
+    map.set(k, cur);
+  }
+  for (const g of d.gastos) {
+    if (!inPeriod(g.data_gasto)) continue;
+    const k = keyOf(g.data_gasto);
+    const cur = map.get(k) ?? { receita: 0, gastos: 0 };
+    cur.gastos += Number(g.valor);
+    map.set(k, cur);
+  }
+  return [...map.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([periodo, v]) => ({ periodo, receita: v.receita, gastos: v.gastos, parcial: false }));
+}
+
+function computeDemoCategorias(d: DemoDatasets, ini: string, fim: string): GastoCategoria[] {
+  const inPeriod = (s: string) => s >= ini && s <= fim;
+  const period = d.gastos.filter((g) => inPeriod(g.data_gasto));
+  const total = period.reduce((a, g) => a + Number(g.valor), 0);
+  const map = new Map<string, number>();
+  period.forEach((g) => map.set(g.categoria, (map.get(g.categoria) ?? 0) + Number(g.valor)));
+  return [...map.entries()]
+    .map(([categoria, v]) => ({ categoria, total: v, pct: total > 0 ? (v / total) * 100 : 0 }))
+    .sort((a, b) => b.total - a.total);
+}
+
+function computeDemoTop(d: DemoDatasets, ini: string, fim: string): TopProduto[] {
+  const inPeriod = (s: string) => s >= ini && s <= fim;
+  const nomePorId = new Map(d.produtos.map((p) => [p.id, p.nome]));
+  const map = new Map<string, number>();
+  for (const p of d.pedidos) {
+    if (p.status !== 'Concluído' || !inPeriod(p.data_pedido)) continue;
+    for (const i of d.itensPedido) {
+      if (i.pedido_id !== p.id) continue;
+      const nome = nomePorId.get(i.produto_id) ?? 'Produto removido';
+      map.set(nome, (map.get(nome) ?? 0) + Number(i.quantidade) * Number(i.valor_unitario));
+    }
+  }
+  return [...map.entries()]
+    .map(([nome, receita]) => ({ nome, receita }))
+    .sort((a, b) => b.receita - a.receita)
+    .slice(0, 5);
+}
+
+function computeDemoEstoque(d: DemoDatasets, hojeStr: string): EstoqueItem[] {
+  const inicio30 = ymd(new Date(parseYmd(hojeStr).getTime() - 29 * 86400000));
+  const itens: EstoqueItem[] = d.produtos
+    .filter((p) => p.ativo)
+    .map((p) => {
+      const estoque = estoqueProduto(d.movimentacoes, p.id);
+      const saidas30 = d.movimentacoes
+        .filter((m) => m.produto_id === p.id && m.tipo === 'saida' && m.data_movimentacao >= inicio30 && m.data_movimentacao <= hojeStr)
+        .reduce((a, m) => a + m.quantidade, 0);
+      const mediaDia = saidas30 / 30;
+      const dias_cobertura = mediaDia > 0 ? Math.floor(estoque / mediaDia) : null;
+      const situacao =
+        estoque <= 0 ? 'Sem estoque' : dias_cobertura !== null && dias_cobertura < 7 ? 'Crítico' : dias_cobertura !== null && dias_cobertura < 15 ? 'Baixo' : 'Ok';
+      return { id: p.id, nome: p.nome, estoque, dias_cobertura, situacao, ativo: p.ativo };
+    });
+  return itens
+    .sort((a, b) => {
+      if (a.dias_cobertura === null && b.dias_cobertura === null) return a.estoque - b.estoque;
+      if (a.dias_cobertura === null) return 1;
+      if (b.dias_cobertura === null) return -1;
+      return a.dias_cobertura - b.dias_cobertura;
+    })
+    .slice(0, 4);
+}
+
+function computeDemoPedidosAndamento(d: DemoDatasets): PedidoAndamento[] {
+  const nomePorId = new Map(d.clientes.map((c) => [c.id, c.nome]));
+  return d.pedidos
+    .filter((p) => p.status === 'Pendente' || p.status === 'Em produção')
+    .map((p) => ({
+      id: p.id,
+      cliente: nomePorId.get(p.cliente_id) ?? 'Cliente não encontrado',
+      data_pedido: p.data_pedido,
+      valor_total: d.itensPedido
+        .filter((i) => i.pedido_id === p.id)
+        .reduce((a, i) => a + Number(i.quantidade) * Number(i.valor_unitario), 0),
+    }))
+    .sort((a, b) => a.data_pedido.localeCompare(b.data_pedido))
+    .slice(0, 5);
+}
+
 // -------------------- Main component --------------------
 
 const dashPresets: Exclude<PeriodPreset, 'custom'>[] = ['hoje', '7d', 'mes', '12m'];
@@ -282,6 +464,8 @@ const dashPresets: Exclude<PeriodPreset, 'custom'>[] = ['hoje', '7d', 'mes', '12
 export function DashboardPage() {
   const { dataReferencia } = useDataReferencia();
   const hojeStr = resolveDataReferencia(dataReferencia);
+  const demoStore = useDemoData();
+  const demo = demoStore.demo;
 
   const [preset, setPreset] = useState<PeriodPreset>('mes');
   const [customIni, setCustomIni] = useState('');
@@ -380,32 +564,72 @@ export function DashboardPage() {
 
   // period-dependent fetches
   useEffect(() => {
+    if (demo) {
+      setKpisLoading(false);
+      setSerieLoading(false);
+      setCatLoading(false);
+      setTopLoading(false);
+      return;
+    }
     fetchKpis(range.ini, range.fim);
     fetchSerie(range.ini, range.fim);
     fetchCategorias(range.ini, range.fim);
     fetchTopProdutos(range.ini, range.fim);
-  }, [range.ini, range.fim, fetchKpis, fetchSerie, fetchCategorias, fetchTopProdutos]);
+  }, [demo, range.ini, range.fim, fetchKpis, fetchSerie, fetchCategorias, fetchTopProdutos]);
 
   // filter-independent fetches
   useEffect(() => {
+    if (demo) {
+      setEstoqueLoading(false);
+      setPedidosLoading(false);
+      return;
+    }
     fetchEstoque();
     fetchPedidosAndamento();
-  }, [fetchEstoque, fetchPedidosAndamento]);
+  }, [demo, fetchEstoque, fetchPedidosAndamento]);
+
+  // Demo mode: everything is computed from the in-memory shared state
+  const demoDatasets: DemoDatasets = useMemo(
+    () => ({
+      clientes: demoStore.clientes,
+      produtos: demoStore.produtos,
+      pedidos: demoStore.pedidos,
+      itensPedido: demoStore.itensPedido,
+      producao: demoStore.producao,
+      gastos: demoStore.gastos,
+      movimentacoes: demoStore.movimentacoes,
+    }),
+    [demoStore.clientes, demoStore.produtos, demoStore.pedidos, demoStore.itensPedido, demoStore.producao, demoStore.gastos, demoStore.movimentacoes],
+  );
+
+  const demoKpis = useMemo(() => (demo ? computeDemoKpis(demoDatasets, range.ini, range.fim) : null), [demo, demoDatasets, range.ini, range.fim]);
+  const demoSerie = useMemo(() => (demo ? computeDemoSerie(demoDatasets, range.ini, range.fim) : []), [demo, demoDatasets, range.ini, range.fim]);
+  const demoCategorias = useMemo(() => (demo ? computeDemoCategorias(demoDatasets, range.ini, range.fim) : []), [demo, demoDatasets, range.ini, range.fim]);
+  const demoTop = useMemo(() => (demo ? computeDemoTop(demoDatasets, range.ini, range.fim) : []), [demo, demoDatasets, range.ini, range.fim]);
+  const demoEstoque = useMemo(() => (demo ? computeDemoEstoque(demoDatasets, hojeStr) : []), [demo, demoDatasets, hojeStr]);
+  const demoPedidosAndamento = useMemo(() => (demo ? computeDemoPedidosAndamento(demoDatasets) : []), [demo, demoDatasets]);
+
+  const activeKpis = demo ? demoKpis : kpis;
+  const activeSerie = demo ? demoSerie : serie;
+  const activeCategorias = demo ? demoCategorias : categorias;
+  const activeTop = demo ? demoTop : topProdutos;
+  const activeEstoque = demo ? demoEstoque : estoque;
+  const activePedidosAndamento = demo ? demoPedidosAndamento : pedidosAndamento;
 
   // Derived display values
-  const receitaProj = kpis ? kpis.receita_projetada - kpis.receita : 0;
+  const receitaProj = activeKpis ? activeKpis.receita_projetada - activeKpis.receita : 0;
   const isHoje = preset === 'hoje';
   const prevLabel = useMemo(() => {
-    if (!kpis) return '';
-    if (kpis.inicio_anterior && kpis.fim_anterior) {
-      return `vs ${fmtDateShort(kpis.inicio_anterior)}–${fmtDateShort(kpis.fim_anterior)}`;
+    if (!activeKpis) return '';
+    if (activeKpis.inicio_anterior && activeKpis.fim_anterior) {
+      return `vs ${fmtDateShort(activeKpis.inicio_anterior)}–${fmtDateShort(activeKpis.fim_anterior)}`;
     }
     return '';
-  }, [kpis]);
+  }, [activeKpis]);
 
   const situacaoTone: Record<string, 'amber'> = { Baixo: 'amber', Crítico: 'amber', 'Sem estoque': 'amber' };
 
-  const topMax = topProdutos.length > 0 ? Math.max(...topProdutos.map((p) => p.receita)) : 0;
+  const topMax = activeTop.length > 0 ? Math.max(...activeTop.map((p) => p.receita)) : 0;
 
   return (
     <div>
@@ -444,42 +668,42 @@ export function DashboardPage() {
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
         <KpiCard
           label="Receita"
-          value={kpis ? fmtCurrency(kpis.receita) : '—'}
+          value={activeKpis ? fmtCurrency(activeKpis.receita) : '—'}
           icon={TrendingUp}
           iconColor="bg-emerald-50 text-emerald-600"
           loading={kpisLoading}
           error={kpisError}
-          trend={kpis ? { pct: kpis.var_receita_pct, positiveIsGood: true, suffix: prevLabel } : undefined}
+          trend={activeKpis ? { pct: activeKpis.var_receita_pct, positiveIsGood: true, suffix: prevLabel } : undefined}
           subtext={receitaProj > 0 ? `+ ${fmtCurrency(receitaProj)} em andamento` : undefined}
         />
         <KpiCard
           label="Gastos"
-          value={kpis ? fmtCurrency(kpis.gastos) : '—'}
+          value={activeKpis ? fmtCurrency(activeKpis.gastos) : '—'}
           icon={Wallet}
           iconColor="bg-rose-50 text-rose-600"
           loading={kpisLoading}
           error={kpisError}
-          trend={kpis ? { pct: kpis.var_gastos_pct, positiveIsGood: false, suffix: prevLabel } : undefined}
+          trend={activeKpis ? { pct: activeKpis.var_gastos_pct, positiveIsGood: false, suffix: prevLabel } : undefined}
         />
         <KpiCard
           label="Resultado"
-          value={kpis ? fmtCurrency(kpis.lucro) : '—'}
+          value={activeKpis ? fmtCurrency(activeKpis.lucro) : '—'}
           icon={Wallet}
           iconColor="bg-brand-50 text-brand-600"
           loading={kpisLoading}
           error={kpisError}
-          valueClass={kpis && kpis.lucro < 0 ? 'text-rose-600' : 'text-slate-800'}
-          subtext={kpis && kpis.margem_projetada_pct !== null ? `Projetado: ${fmtPct(kpis.margem_projetada_pct)} com pedidos em andamento` : undefined}
+          valueClass={activeKpis && activeKpis.lucro < 0 ? 'text-rose-600' : 'text-slate-800'}
+          subtext={activeKpis && activeKpis.margem_projetada_pct !== null ? `Projetado: ${fmtPct(activeKpis.margem_projetada_pct)} com pedidos em andamento` : undefined}
         />
         <KpiCard
           label="Produção"
-          value={kpis ? `${fmtNumber(kpis.producao)} un` : '—'}
+          value={activeKpis ? `${fmtNumber(activeKpis.producao)} un` : '—'}
           icon={Factory}
           iconColor="bg-amber-50 text-amber-600"
           loading={kpisLoading}
           error={kpisError}
-          trend={kpis ? { pct: kpis.var_producao_pct, positiveIsGood: true, suffix: prevLabel } : undefined}
-          subtext={kpis && kpis.perda_pct !== null ? `perdas de ${fmtPct(kpis.perda_pct).replace('+', '')}` : undefined}
+          trend={activeKpis ? { pct: activeKpis.var_producao_pct, positiveIsGood: true, suffix: prevLabel } : undefined}
+          subtext={activeKpis && activeKpis.perda_pct !== null ? `perdas de ${fmtPct(activeKpis.perda_pct).replace('+', '')}` : undefined}
         />
       </div>
 
@@ -493,11 +717,11 @@ export function DashboardPage() {
               <SkeletonBlock className="h-72 w-full" />
             ) : serieError ? (
               <ErrorBox message={serieError} />
-            ) : serie.length === 0 ? (
+            ) : activeSerie.length === 0 ? (
               <EmptyBox message={isHoje ? 'Sem dados para hoje — os dados chegam até ontem.' : 'Nenhum dado no período selecionado.'} />
             ) : (
               <ResponsiveContainer width="100%" height={300}>
-                <AreaChart data={serie} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
+                <AreaChart data={activeSerie} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
                   <defs>
                     <linearGradient id="gradReceita" x1="0" y1="0" x2="0" y2="1">
                       <stop offset="5%" stopColor="#2563eb" stopOpacity={0.25} />
@@ -539,7 +763,7 @@ export function DashboardPage() {
                 </AreaChart>
               </ResponsiveContainer>
             )}
-            {serie.length > 0 && serie.some((s) => s.parcial) && (
+            {activeSerie.length > 0 && activeSerie.some((s) => s.parcial) && (
               <p className="text-xs text-slate-400 mt-2 flex items-center gap-1.5">
                 <span className="inline-block w-4 border-t-2 border-dashed border-slate-400" />
                 Trecho tracejado = projeção (parcial)
@@ -556,14 +780,14 @@ export function DashboardPage() {
               <SkeletonBlock className="h-72 w-full" />
             ) : catError ? (
               <ErrorBox message={catError} />
-            ) : categorias.length === 0 ? (
+            ) : activeCategorias.length === 0 ? (
               <EmptyBox message={isHoje ? 'Sem gastos hoje.' : 'Nenhum gasto no período.'} />
             ) : (
               <>
                 <ResponsiveContainer width="100%" height={220}>
                   <PieChart>
                     <Pie
-                      data={categorias}
+                      data={activeCategorias}
                       dataKey="total"
                       nameKey="categoria"
                       cx="50%"
@@ -572,7 +796,7 @@ export function DashboardPage() {
                       outerRadius={85}
                       paddingAngle={2}
                     >
-                      {categorias.map((_, i) => (
+                      {activeCategorias.map((_, i) => (
                         <Cell key={i} fill={DONUT_COLORS[i % DONUT_COLORS.length]} />
                       ))}
                     </Pie>
@@ -582,7 +806,7 @@ export function DashboardPage() {
                   </PieChart>
                 </ResponsiveContainer>
                 <div className="space-y-1.5 mt-2">
-                  {categorias.map((c, i) => (
+                  {activeCategorias.map((c, i) => (
                     <div key={c.categoria} className="flex items-center justify-between text-xs">
                       <div className="flex items-center gap-2 min-w-0">
                         <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: DONUT_COLORS[i % DONUT_COLORS.length] }} />
@@ -606,8 +830,8 @@ export function DashboardPage() {
             title="Estoque em atenção"
             subtitle="Produtos com menor cobertura"
             action={
-              kpis && !kpisLoading ? (
-                <Badge tone="slate">{fmtNumber(kpis.estoque_total_unidades)} un total</Badge>
+              activeKpis && !kpisLoading ? (
+                <Badge tone="slate">{fmtNumber(activeKpis.estoque_total_unidades)} un total</Badge>
               ) : null
             }
           />
@@ -618,11 +842,11 @@ export function DashboardPage() {
               </div>
             ) : estoqueError ? (
               <ErrorBox message={estoqueError} />
-            ) : estoque.length === 0 ? (
+            ) : activeEstoque.length === 0 ? (
               <EmptyBox message="Nenhum produto em atenção." />
             ) : (
               <ul className="space-y-2">
-                {estoque.map((e) => (
+                {activeEstoque.map((e) => (
                   <li key={e.id} className="flex items-center justify-between px-3 py-2.5 rounded-lg bg-slate-50 border border-slate-100">
                     <div className="min-w-0">
                       <p className="text-sm font-medium text-slate-700 truncate">{e.nome}</p>
@@ -652,11 +876,11 @@ export function DashboardPage() {
               </div>
             ) : topError ? (
               <ErrorBox message={topError} />
-            ) : topProdutos.length === 0 ? (
+            ) : activeTop.length === 0 ? (
               <EmptyBox message={isHoje ? 'Sem vendas hoje.' : 'Nenhuma venda no período.'} />
             ) : (
               <ul className="space-y-3">
-                {topProdutos.map((p, i) => (
+                {activeTop.map((p, i) => (
                   <li key={i}>
                     <div className="flex items-center justify-between mb-1">
                       <span className="text-sm font-medium text-slate-700 truncate">{i + 1}. {p.nome}</span>
@@ -681,8 +905,8 @@ export function DashboardPage() {
             title="Pedidos em andamento"
             subtitle="Mais antigos primeiro"
             action={
-              kpis && !kpisLoading ? (
-                <Badge tone="blue">{kpis.pedidos_em_andamento} em andamento</Badge>
+              activeKpis && !kpisLoading ? (
+                <Badge tone="blue">{activeKpis.pedidos_em_andamento} em andamento</Badge>
               ) : null
             }
           />
@@ -693,11 +917,11 @@ export function DashboardPage() {
               </div>
             ) : pedidosError ? (
               <ErrorBox message={pedidosError} />
-            ) : pedidosAndamento.length === 0 ? (
+            ) : activePedidosAndamento.length === 0 ? (
               <EmptyBox message="Nenhum pedido em andamento." />
             ) : (
               <ul className="space-y-2">
-                {pedidosAndamento.map((p) => (
+                {activePedidosAndamento.map((p) => (
                   <li key={p.id} className="flex items-center justify-between px-3 py-2.5 rounded-lg bg-slate-50 border border-slate-100">
                     <div className="min-w-0">
                       <p className="text-sm font-medium text-slate-700 truncate">
